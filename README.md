@@ -3,7 +3,7 @@
 Reparte **una sola imagen** entre monitores de distinta resolución (por ejemplo 1080p + 4K del mismo tamaño físico) y te deja **alinearla visualmente**. Pensado para Windows 10/11.
 
 - Trabaja en **milímetros reales**: cada monitor muestra la zona física que le corresponde, a su resolución nativa.
-- **Altura por monitor** (soportes a distinta altura), **marcos** entre pantallas, zoom y desplazamiento.
+- **Altura por monitor** (soportes a distinta altura), **marcos** entre pantallas, zoom, desplazamiento y **atenuación** del brillo.
 - Vista previa en la ventana con la imagen ya partida; ajustas y ves el resultado antes de aplicar.
 - **Nada en segundo plano**: genera un PNG, se lo entrega a Windows (modo *Abarcar*) y el programa termina. El fondo se queda aunque el programa esté cerrado.
 - Un solo `.exe`, sin instalador, sin dependencias de Python.
@@ -11,9 +11,9 @@ Reparte **una sola imagen** entre monitores de distinta resolución (por ejemplo
 ## Uso
 
 1. Abre `superwallpaper.exe`.
-2. Arrastra una imagen a la ventana (o escribe su ruta y pulsa Cargar).
+2. Pulsa **Explorar…**, arrastra una imagen a la ventana o escribe su ruta y pulsa Enter. Abajo se ve completa, con la zona que toma cada monitor.
 3. Revisa los monitores detectados; pon las **pulgadas** reales de cada uno.
-4. Ajusta la **Altura** (▲▼ o arrastrando el número) hasta que el horizonte coincida entre pantallas.
+4. Ajusta con las flechas de cada pantalla: arriba/abajo cambia su **altura**, izquierda/derecha la **separación** entre pantallas (Mayús: pasos de 10 mm), hasta que el horizonte coincida.
 5. **Aplicar y cerrar**.
 
 Cuando igualen las alturas, pon Altura en 0 y vuelve a aplicar.

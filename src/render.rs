@@ -23,7 +23,32 @@ pub fn render(cfg: &Config, src: &DynamicImage) -> RgbImage {
         let part = imageops::resize(&part, m.w, m.h, FilterType::Lanczos3);
         imageops::replace(&mut canvas, &part, (m.x - minx) as i64, (m.y - miny) as i64);
     }
+    dim(&mut canvas, cfg.dim);
     canvas
+}
+
+/// Baja el brillo multiplicando cada canal (igual que el tinte de la vista previa).
+fn dim(img: &mut RgbImage, amount: f64) {
+    let k = 1.0 - amount.clamp(0.0, crate::model::DIM_MAX);
+    if k < 1.0 {
+        for v in img.iter_mut() {
+            *v = (*v as f64 * k).round() as u8;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dim_lowers_brightness_only_when_asked() {
+        let mut img = RgbImage::from_pixel(2, 2, image::Rgb([200, 100, 0]));
+        dim(&mut img, 0.0);
+        assert_eq!(img.get_pixel(0, 0).0, [200, 100, 0]);
+        dim(&mut img, 0.5);
+        assert_eq!(img.get_pixel(0, 0).0, [100, 50, 0]);
+    }
 }
 
 pub fn save_png(img: &RgbImage, path: &Path) -> Result<(), String> {

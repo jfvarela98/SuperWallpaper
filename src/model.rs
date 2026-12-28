@@ -4,6 +4,9 @@
 use std::fs;
 use std::path::PathBuf;
 
+/// Atenuación máxima (no llega a negro total).
+pub const DIM_MAX: f64 = 0.9;
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Monitor {
     pub name: String,
@@ -41,6 +44,8 @@ pub struct Config {
     /// Desplazamiento de la imagen, -1..1.
     pub pan_x: f64,
     pub pan_y: f64,
+    /// Atenuación del brillo: 0.0 = original, DIM_MAX = casi negro.
+    pub dim: f64,
 }
 
 impl Default for Config {
@@ -55,6 +60,7 @@ impl Default for Config {
             zoom: 1.0,
             pan_x: 0.0,
             pan_y: 0.0,
+            dim: 0.0,
         }
     }
 }
@@ -97,7 +103,8 @@ pub fn source_rects(cfg: &Config, iw: u32, ih: u32) -> Vec<RectF> {
         return vec![];
     }
     let bb = bbox(&rects);
-    let cover_k = (iw as f64 / bb.w).max(ih as f64 / bb.h);
+    // píxeles de imagen por mm: el menor de los dos, para que la zona usada nunca se salga de la imagen
+    let cover_k = (iw as f64 / bb.w).min(ih as f64 / bb.h);
     let k = cover_k / cfg.zoom.max(1.0);
     let ox = (iw as f64 - bb.w * k) * (0.5 + cfg.pan_x.clamp(-1.0, 1.0) / 2.0);
     let oy = (ih as f64 - bb.h * k) * (0.5 + cfg.pan_y.clamp(-1.0, 1.0) / 2.0);
@@ -123,8 +130,8 @@ pub fn config_path() -> PathBuf {
 
 pub fn to_text(c: &Config) -> String {
     let mut s = format!(
-        "image={}\ngap_mm={}\nzoom={}\npan_x={}\npan_y={}\n",
-        c.image, c.gap_mm, c.zoom, c.pan_x, c.pan_y
+        "image={}\ngap_mm={}\nzoom={}\npan_x={}\npan_y={}\ndim={}\n",
+        c.image, c.gap_mm, c.zoom, c.pan_x, c.pan_y, c.dim
     );
     for m in &c.monitors {
         s += &format!("monitor={}|{}|{}|{}|{}|{}|{}\n", m.name.replace('|', "/"), m.w, m.h, m.x, m.y, m.inches, m.dy_mm);
@@ -142,6 +149,7 @@ pub fn from_text(t: &str) -> Config {
             "zoom" => c.zoom = v.parse().unwrap_or(1.0),
             "pan_x" => c.pan_x = v.parse().unwrap_or(0.0),
             "pan_y" => c.pan_y = v.parse().unwrap_or(0.0),
+            "dim" => c.dim = v.parse().unwrap_or(0.0_f64).clamp(0.0, DIM_MAX),
             "monitor" => {
                 let p: Vec<&str> = v.split('|').collect();
                 if p.len() == 7 {
@@ -248,10 +256,22 @@ mod tests {
     }
 
     #[test]
+    fn large_height_offset_never_leaves_the_image() {
+        let mut c = cfg();
+        c.monitors[0].dy_mm = 296.0;
+        for (iw, ih) in [(5760, 2160), (1000, 3000)] {
+            for r in source_rects(&c, iw, ih) {
+                assert!(r.x >= -1e-6 && r.y >= -1e-6 && r.x + r.w <= iw as f64 + 1e-6 && r.y + r.h <= ih as f64 + 1e-6);
+            }
+        }
+    }
+
+    #[test]
     fn text_roundtrip() {
         let mut c = cfg();
         c.image = "C:\\a\\b.jpg".into();
         c.gap_mm = 12.5;
+        c.dim = 0.35;
         c.monitors[0].dy_mm = 33.0;
         assert_eq!(from_text(&to_text(&c)), c);
     }
