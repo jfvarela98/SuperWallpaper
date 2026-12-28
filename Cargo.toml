@@ -1,8 +1,8 @@
 [package]
 name = "superwallpaper"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
-description = "Reparte una imagen entre monitores de distinta resolución, con alineación visual. Sin procesos en segundo plano."
+description = "Reparte una imagen entre monitores de distinta resolución, con alineación visual. Reajuste automático opcional."
 license = "MIT"
 
 [features]
@@ -12,6 +12,7 @@ gui = ["dep:eframe"]
 [dependencies]
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "bmp"] }
 eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts"], optional = true }
+fast_image_resize = "6.2.0"
 
 [profile.release]
 opt-level = "s"

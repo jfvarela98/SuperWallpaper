@@ -2,9 +2,13 @@
 //! SuperWallpaper. Sin argumentos abre la interfaz; al cerrarla el programa termina (nada queda en segundo plano).
 //!   superwallpaper --apply            aplica los ajustes guardados y sale
 //!   superwallpaper --out salida.png   genera el PNG con los ajustes guardados, sin cambiar el fondo
+//!   superwallpaper --watch            reaplica al cambiar la resolución (proceso oculto, opcional)
 
+#[cfg(feature = "gui")]
+mod autostart;
 mod model;
 mod render;
+mod watch;
 mod winapi;
 #[cfg(feature = "gui")]
 mod gui;
@@ -27,12 +31,13 @@ fn main() {
                 }
             }
         }
+        Some("--watch") => watch::run(),
         Some("--out") => {
             let Some(out) = args.get(2).or(args.get(1)) else { return cli("uso: --out salida.png") };
             let cfg = model::merge_detected(&model::load(), winapi::detect());
             let res = image::open(&cfg.image)
                 .map_err(|e| e.to_string())
-                .and_then(|i| render::save_png(&render::render(&cfg, &i), std::path::Path::new(out)));
+                .and_then(|i| render::save_png(&render::render(&cfg, i), std::path::Path::new(out)));
             match res {
                 Ok(()) => cli(&format!("Generado: {out}")),
                 Err(e) => {
@@ -43,6 +48,6 @@ fn main() {
         }
         #[cfg(feature = "gui")]
         None => gui::run(),
-        _ => cli("uso: superwallpaper [--apply | --out salida.png]"),
+        _ => cli("uso: superwallpaper [--apply | --watch | --out salida.png]"),
     }
 }

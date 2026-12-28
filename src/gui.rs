@@ -23,6 +23,8 @@ struct App {
     view: Option<View>,
     /// Flecha que se mantiene pulsada y momento de la siguiente repetición.
     hold: Option<(egui::Id, f64)>,
+    /// Reajuste automático al cambiar la resolución.
+    auto: bool,
 }
 
 /// Encuadre de la vista previa. Se conserva mientras todo quepa, para que no "salte" al ajustar.
@@ -54,6 +56,7 @@ impl App {
             rx: None,
             view: None,
             hold: None,
+            auto: crate::autostart::enabled(),
         }
     }
 
@@ -91,6 +94,9 @@ impl App {
         if self.busy || self.cfg.image.is_empty() {
             return;
         }
+        // la resolución puede haber cambiado desde que se abrió la app
+        self.cfg = model::merge_detected(&self.cfg, crate::winapi::detect());
+        self.view = None;
         let _ = model::save(&self.cfg);
         let cfg = self.cfg.clone();
         let (tx, rx) = channel();
@@ -101,6 +107,24 @@ impl App {
         self.busy = true;
         self.close_after = close;
         self.status = "Generando fondo…".into();
+    }
+
+    fn set_auto(&mut self) {
+        let res = if self.auto {
+            // el proceso en segundo plano usa los ajustes guardados
+            model::save(&self.cfg).map_err(|e| e.to_string()).and_then(|()| crate::autostart::enable())
+        } else {
+            crate::autostart::disable()
+        };
+        self.ok = res.is_ok();
+        self.status = match res {
+            Ok(()) if self.auto => "Reajuste automático activado.".into(),
+            Ok(()) => "Reajuste automático desactivado.".into(),
+            Err(e) => {
+                self.auto = crate::autostart::enabled();
+                e
+            }
+        };
     }
 
     /// Botón de flecha dibujado sobre la vista previa. `true` cuando toca dar un paso
@@ -371,6 +395,9 @@ impl eframe::App for App {
                         };
                     }
                 });
+                if ui.checkbox(&mut self.auto, "Reajustar solo al cambiar la resolución").on_hover_text("Deja un proceso pequeño en segundo plano que arranca con Windows").changed() {
+                    self.set_auto();
+                }
                 let color = if self.ok { GREEN } else { Color32::from_rgb(248, 81, 73) };
                 ui.colored_label(color, &self.status);
             });

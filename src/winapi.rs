@@ -11,6 +11,7 @@ mod imp {
     use std::os::windows::process::CommandExt;
     use std::path::PathBuf;
     use std::process::Command;
+    use std::sync::OnceLock;
 
     #[repr(C)]
     #[derive(Default, Clone, Copy)]
@@ -30,7 +31,7 @@ mod imp {
 
     #[link(name = "user32")]
     extern "system" {
-        fn SetProcessDPIAware() -> i32;
+        fn SetProcessDpiAwarenessContext(context: isize) -> i32;
         fn GetActiveWindow() -> isize;
         fn EnumDisplayMonitors(
             hdc: isize,
@@ -44,7 +45,8 @@ mod imp {
 
     pub fn dpi_aware() {
         unsafe {
-            SetProcessDPIAware();
+            // -4 = PER_MONITOR_AWARE_V2: píxeles reales aunque cada monitor tenga distinta escala
+            SetProcessDpiAwarenessContext(-4);
         }
     }
 
@@ -134,6 +136,120 @@ mod imp {
         Some(PathBuf::from(OsString::from_wide(&file[..len])))
     }
 
+    #[repr(C)]
+    struct WndClass {
+        style: u32,
+        proc: extern "system" fn(isize, u32, usize, isize) -> isize,
+        class_extra: i32,
+        window_extra: i32,
+        instance: isize,
+        icon: isize,
+        cursor: isize,
+        background: isize,
+        menu_name: *const u16,
+        class_name: *const u16,
+    }
+
+    #[repr(C)]
+    struct Msg {
+        hwnd: isize,
+        message: u32,
+        wparam: usize,
+        lparam: isize,
+        time: u32,
+        pt_x: i32,
+        pt_y: i32,
+    }
+
+    #[link(name = "user32")]
+    extern "system" {
+        fn RegisterClassW(class: *const WndClass) -> u16;
+        #[allow(clippy::too_many_arguments)]
+        fn CreateWindowExW(ex: u32, class: *const u16, title: *const u16, style: u32, x: i32, y: i32, w: i32, h: i32, parent: isize, menu: isize, instance: isize, param: isize) -> isize;
+        fn DefWindowProcW(h: isize, msg: u32, w: usize, l: isize) -> isize;
+        fn GetMessageW(msg: *mut Msg, h: isize, min: u32, max: u32) -> i32;
+        fn DispatchMessageW(msg: *const Msg) -> isize;
+        fn SetTimer(h: isize, id: usize, ms: u32, f: isize) -> usize;
+        fn KillTimer(h: isize, id: usize) -> i32;
+        fn FindWindowW(class: *const u16, title: *const u16) -> isize;
+        fn PostMessageW(h: isize, msg: u32, w: usize, l: isize) -> i32;
+        fn DestroyWindow(h: isize) -> i32;
+        fn PostQuitMessage(code: i32);
+    }
+
+    const WATCH_CLASS: &str = "SuperWallpaperWatch";
+    const WM_DESTROY: u32 = 0x02;
+    const WM_CLOSE: u32 = 0x10;
+    const WM_DISPLAYCHANGE: u32 = 0x7E;
+    const WM_TIMER: u32 = 0x113;
+
+    static ON_CHANGE: OnceLock<fn()> = OnceLock::new();
+
+    fn wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain(Some(0)).collect()
+    }
+
+    fn find_watcher() -> isize {
+        let class = wide(WATCH_CLASS);
+        unsafe { FindWindowW(class.as_ptr(), std::ptr::null()) }
+    }
+
+    extern "system" fn watch_proc(h: isize, msg: u32, w: usize, l: isize) -> isize {
+        unsafe {
+            match msg {
+                // llegan varios avisos seguidos: se espera a que Windows termine de acomodarse
+                WM_DISPLAYCHANGE => {
+                    SetTimer(h, 1, 3000, 0);
+                }
+                WM_TIMER => {
+                    KillTimer(h, 1);
+                    if let Some(f) = ON_CHANGE.get() {
+                        f();
+                    }
+                }
+                WM_CLOSE => {
+                    DestroyWindow(h);
+                }
+                WM_DESTROY => PostQuitMessage(0),
+                _ => return DefWindowProcW(h, msg, w, l),
+            }
+        }
+        0
+    }
+
+    /// Llama a `on_change` al empezar y tras cada cambio de pantalla. Bloquea hasta `stop_watcher`.
+    pub fn watch_display(on_change: fn()) {
+        if find_watcher() != 0 {
+            return;
+        }
+        let _ = ON_CHANGE.set(on_change);
+        let name = wide(WATCH_CLASS);
+        // `name` vive mientras dura la ventana
+        let class = WndClass { style: 0, proc: watch_proc, class_extra: 0, window_extra: 0, instance: 0, icon: 0, cursor: 0, background: 0, menu_name: std::ptr::null(), class_name: name.as_ptr() };
+        unsafe {
+            RegisterClassW(&class);
+            // ventana oculta de nivel superior: las de "solo mensajes" no reciben WM_DISPLAYCHANGE
+            let h = CreateWindowExW(0, name.as_ptr(), name.as_ptr(), 0, 0, 0, 0, 0, 0, 0, 0, 0);
+            if h == 0 {
+                return;
+            }
+            on_change();
+            let mut msg: Msg = std::mem::zeroed();
+            while GetMessageW(&mut msg, 0, 0, 0) > 0 {
+                DispatchMessageW(&msg);
+            }
+        }
+    }
+
+    pub fn stop_watcher() {
+        let h = find_watcher();
+        if h != 0 {
+            unsafe {
+                PostMessageW(h, WM_CLOSE, 0, 0);
+            }
+        }
+    }
+
     pub fn set_span_wallpaper(path: &Path) -> Result<(), String> {
         // 22 = Abarcar (span), TileWallpaper=0
         for (name, val) in [("WallpaperStyle", "22"), ("TileWallpaper", "0")] {
@@ -162,9 +278,127 @@ mod imp {
     pub fn detect() -> Vec<Monitor> {
         crate::model::Config::default().monitors
     }
+    pub fn watch_display(on_change: fn()) {
+        on_change();
+    }
+    pub fn stop_watcher() {}
     pub fn pick_image() -> Option<std::path::PathBuf> {
         None
     }
+    #[repr(C)]
+    struct WndClass {
+        style: u32,
+        proc: extern "system" fn(isize, u32, usize, isize) -> isize,
+        class_extra: i32,
+        window_extra: i32,
+        instance: isize,
+        icon: isize,
+        cursor: isize,
+        background: isize,
+        menu_name: *const u16,
+        class_name: *const u16,
+    }
+
+    #[repr(C)]
+    struct Msg {
+        hwnd: isize,
+        message: u32,
+        wparam: usize,
+        lparam: isize,
+        time: u32,
+        pt_x: i32,
+        pt_y: i32,
+    }
+
+    #[link(name = "user32")]
+    extern "system" {
+        fn RegisterClassW(class: *const WndClass) -> u16;
+        #[allow(clippy::too_many_arguments)]
+        fn CreateWindowExW(ex: u32, class: *const u16, title: *const u16, style: u32, x: i32, y: i32, w: i32, h: i32, parent: isize, menu: isize, instance: isize, param: isize) -> isize;
+        fn DefWindowProcW(h: isize, msg: u32, w: usize, l: isize) -> isize;
+        fn GetMessageW(msg: *mut Msg, h: isize, min: u32, max: u32) -> i32;
+        fn DispatchMessageW(msg: *const Msg) -> isize;
+        fn SetTimer(h: isize, id: usize, ms: u32, f: isize) -> usize;
+        fn KillTimer(h: isize, id: usize) -> i32;
+        fn FindWindowW(class: *const u16, title: *const u16) -> isize;
+        fn PostMessageW(h: isize, msg: u32, w: usize, l: isize) -> i32;
+        fn DestroyWindow(h: isize) -> i32;
+        fn PostQuitMessage(code: i32);
+    }
+
+    const WATCH_CLASS: &str = "SuperWallpaperWatch";
+    const WM_DESTROY: u32 = 0x02;
+    const WM_CLOSE: u32 = 0x10;
+    const WM_DISPLAYCHANGE: u32 = 0x7E;
+    const WM_TIMER: u32 = 0x113;
+
+    static ON_CHANGE: OnceLock<fn()> = OnceLock::new();
+
+    fn wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain(Some(0)).collect()
+    }
+
+    fn find_watcher() -> isize {
+        let class = wide(WATCH_CLASS);
+        unsafe { FindWindowW(class.as_ptr(), std::ptr::null()) }
+    }
+
+    extern "system" fn watch_proc(h: isize, msg: u32, w: usize, l: isize) -> isize {
+        unsafe {
+            match msg {
+                // llegan varios avisos seguidos: se espera a que Windows termine de acomodarse
+                WM_DISPLAYCHANGE => {
+                    SetTimer(h, 1, 3000, 0);
+                }
+                WM_TIMER => {
+                    KillTimer(h, 1);
+                    if let Some(f) = ON_CHANGE.get() {
+                        f();
+                    }
+                }
+                WM_CLOSE => {
+                    DestroyWindow(h);
+                }
+                WM_DESTROY => PostQuitMessage(0),
+                _ => return DefWindowProcW(h, msg, w, l),
+            }
+        }
+        0
+    }
+
+    /// Llama a `on_change` al empezar y tras cada cambio de pantalla. Bloquea hasta `stop_watcher`.
+    pub fn watch_display(on_change: fn()) {
+        if find_watcher() != 0 {
+            return;
+        }
+        let _ = ON_CHANGE.set(on_change);
+        let name = wide(WATCH_CLASS);
+        // `name` vive mientras dura la ventana
+        let class = WndClass { style: 0, proc: watch_proc, class_extra: 0, window_extra: 0, instance: 0, icon: 0, cursor: 0, background: 0, menu_name: std::ptr::null(), class_name: name.as_ptr() };
+        unsafe {
+            RegisterClassW(&class);
+            // ventana oculta de nivel superior: las de "solo mensajes" no reciben WM_DISPLAYCHANGE
+            let h = CreateWindowExW(0, name.as_ptr(), name.as_ptr(), 0, 0, 0, 0, 0, 0, 0, 0, 0);
+            if h == 0 {
+                return;
+            }
+            on_change();
+            let mut msg: Msg = std::mem::zeroed();
+            while GetMessageW(&mut msg, 0, 0, 0) > 0 {
+                DispatchMessageW(&msg);
+            }
+        }
+    }
+
+    pub fn stop_watcher() {
+        let h = find_watcher();
+        if h != 0 {
+            unsafe {
+                PostMessageW(h, WM_CLOSE, 0, 0);
+            }
+        }
+    }
+
     pub fn set_span_wallpaper(path: &Path) -> Result<(), String> {
         println!("(simulado fuera de Windows) fondo generado en {}", path.display());
         Ok(())
@@ -173,4 +407,6 @@ mod imp {
 
 #[cfg(feature = "gui")]
 pub use imp::pick_image;
-pub use imp::{detect, dpi_aware, set_span_wallpaper};
+pub use imp::{detect, dpi_aware, set_span_wallpaper, watch_display};
+#[cfg(feature = "gui")]
+pub use imp::stop_watcher;
