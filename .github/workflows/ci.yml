@@ -1,0 +1,31 @@
+name: CI
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Etiqueta del release (ej. v0.1.0). Vacío = solo compilar"
+        default: ""
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo test
+      - run: cargo build --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: superwallpaper-windows
+          path: target/release/superwallpaper.exe
+      - name: Publicar release
+        if: startsWith(github.ref, 'refs/tags/v') || github.event.inputs.version != ''
+        uses: softprops/action-gh-release@v2
+        with:
+          files: target/release/superwallpaper.exe
+          tag_name: ${{ github.event.inputs.version || github.ref_name }}
+          generate_release_notes: true
