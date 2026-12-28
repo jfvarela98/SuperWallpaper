@@ -5,7 +5,8 @@ Reparte **una sola imagen** entre monitores de distinta resolución (por ejemplo
 - Trabaja en **milímetros reales**: cada monitor muestra la zona física que le corresponde, a su resolución nativa.
 - **Altura por monitor** (soportes a distinta altura), **marcos** entre pantallas, zoom, desplazamiento y **atenuación** del brillo.
 - Vista previa en la ventana con la imagen ya partida; ajustas y ves el resultado antes de aplicar.
-- **Nada en segundo plano**: genera un PNG, se lo entrega a Windows (modo *Abarcar*) y el programa termina. El fondo se queda aunque el programa esté cerrado.
+- **Sin procesos en segundo plano por defecto**: genera un PNG, se lo entrega a Windows (modo *Abarcar*) y el programa termina.
+- **Reajuste automático** (opcional): si cambias de resolución, un proceso oculto vuelve a generar el fondo. Arranca con Windows; si mueves el `.exe`, desmarca y marca la casilla.
 - Un solo `.exe`, sin instalador, sin dependencias de Python.
 
 ## Uso
@@ -23,6 +24,7 @@ Línea de comandos (sin ventana):
 ```
 superwallpaper --apply             aplica los ajustes guardados y sale
 superwallpaper --out salida.png    solo genera el PNG
+superwallpaper --watch             vigila cambios de resolución y reaplica
 ```
 
 Los ajustes se guardan en `%LOCALAPPDATA%\SuperWallpaper\config.txt`.

@@ -170,7 +170,8 @@ pub fn from_text(t: &str) -> Config {
 }
 
 pub fn load() -> Config {
-    fs::read_to_string(config_path()).map(|t| from_text(&t)).unwrap_or_default()
+    // sin ajustes guardados no hay monitores previos: la altura inicial sale de Windows
+    fs::read_to_string(config_path()).map(|t| from_text(&t)).unwrap_or_else(|_| Config { monitors: vec![], ..Config::default() })
 }
 
 pub fn save(c: &Config) -> std::io::Result<()> {
@@ -181,13 +182,15 @@ pub fn save(c: &Config) -> std::io::Result<()> {
     fs::write(p, to_text(c))
 }
 
-/// Combina los monitores detectados con los datos guardados (pulgadas y altura) si coinciden.
+/// Combina los monitores detectados con los datos guardados (pulgadas y altura).
+/// Son medidas físicas, así que se conservan aunque cambie la resolución.
 pub fn merge_detected(saved: &Config, detected: Vec<Monitor>) -> Config {
     let mut c = saved.clone();
     c.monitors = detected
         .into_iter()
         .map(|mut d| {
-            if let Some(s) = saved.monitors.iter().find(|s| s.w == d.w && s.h == d.h && s.x == d.x && s.y == d.y) {
+            // el nombre indica el orden de izquierda a derecha, que no cambia con la resolución
+            if let Some(s) = saved.monitors.iter().find(|s| s.name == d.name) {
                 d.inches = s.inches;
                 d.dy_mm = s.dy_mm;
             } else {
@@ -264,6 +267,17 @@ mod tests {
                 assert!(r.x >= -1e-6 && r.y >= -1e-6 && r.x + r.w <= iw as f64 + 1e-6 && r.y + r.h <= ih as f64 + 1e-6);
             }
         }
+    }
+
+    #[test]
+    fn settings_survive_a_resolution_change() {
+        let mut saved = cfg();
+        saved.monitors[1].inches = 32.0;
+        saved.monitors[1].dy_mm = 15.0;
+        let mut now = Config::default().monitors;
+        (now[1].w, now[1].h) = (2560, 1440);
+        let c = merge_detected(&saved, now);
+        assert_eq!((c.monitors[1].w, c.monitors[1].inches, c.monitors[1].dy_mm), (2560, 32.0, 15.0));
     }
 
     #[test]

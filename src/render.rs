@@ -1,30 +1,43 @@
 //! Genera el fondo combinado. Corta cada monitor directamente de la imagen original
 //! (sin lienzos gigantes intermedios) y lo escala a su resolución nativa.
 
-use crate::model::{source_rects, Config};
-use image::imageops::{self, FilterType};
+use crate::model::{source_rects, Config, RectF};
+use fast_image_resize::images::{Image, ImageRef};
+use fast_image_resize::{FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer};
+use image::imageops;
 use image::{DynamicImage, RgbImage};
 use std::path::Path;
 
-pub fn render(cfg: &Config, src: &DynamicImage) -> RgbImage {
-    let src = src.to_rgb8();
+/// Consume la imagen para no tener dos copias en memoria.
+pub fn render(cfg: &Config, src: DynamicImage) -> RgbImage {
+    let src = src.into_rgb8();
     let regions = source_rects(cfg, src.width(), src.height());
     let minx = cfg.monitors.iter().map(|m| m.x).min().unwrap_or(0);
     let miny = cfg.monitors.iter().map(|m| m.y).min().unwrap_or(0);
     let cw = cfg.monitors.iter().map(|m| m.x + m.w as i32).max().unwrap_or(0) - minx;
     let ch = cfg.monitors.iter().map(|m| m.y + m.h as i32).max().unwrap_or(0) - miny;
+    let parts: Vec<_> = cfg.monitors.iter().zip(regions).map(|(m, r)| scale_region(&src, r, m.w, m.h)).collect();
+    // se libera la original antes de reservar el lienzo: baja el pico de memoria
+    drop(src);
     let mut canvas = RgbImage::new(cw.max(1) as u32, ch.max(1) as u32);
-    for (m, r) in cfg.monitors.iter().zip(regions) {
-        let x = (r.x.round().max(0.0) as u32).min(src.width().saturating_sub(1));
-        let y = (r.y.round().max(0.0) as u32).min(src.height().saturating_sub(1));
-        let w = (r.w.round() as u32).clamp(1, src.width() - x);
-        let h = (r.h.round() as u32).clamp(1, src.height() - y);
-        let part = imageops::crop_imm(&src, x, y, w, h).to_image();
-        let part = imageops::resize(&part, m.w, m.h, FilterType::Lanczos3);
-        imageops::replace(&mut canvas, &part, (m.x - minx) as i64, (m.y - miny) as i64);
+    for (m, part) in cfg.monitors.iter().zip(parts) {
+        if let Some(part) = part {
+            imageops::replace(&mut canvas, &part, (m.x - minx) as i64, (m.y - miny) as i64);
+        }
     }
     dim(&mut canvas, cfg.dim);
     canvas
+}
+
+/// Recorta y escala en un paso, sin copiar el recorte y con un búfer intermedio de 8 bits.
+fn scale_region(src: &RgbImage, r: RectF, w: u32, h: u32) -> Option<RgbImage> {
+    let (sw, sh) = (src.width() as f64, src.height() as f64);
+    let (x, y) = (r.x.clamp(0.0, sw), r.y.clamp(0.0, sh));
+    let view = ImageRef::new(src.width(), src.height(), src.as_raw(), PixelType::U8x3).ok()?;
+    let mut dst = Image::new(w, h, PixelType::U8x3);
+    let opts = ResizeOptions::new().crop(x, y, r.w.min(sw - x), r.h.min(sh - y)).resize_alg(ResizeAlg::Convolution(FilterType::Lanczos3));
+    Resizer::new().resize(&view, &mut dst, &opts).ok()?;
+    RgbImage::from_raw(w, h, dst.into_vec())
 }
 
 /// Baja el brillo multiplicando cada canal (igual que el tinte de la vista previa).
@@ -66,8 +79,7 @@ pub fn save_png(img: &RgbImage, path: &Path) -> Result<(), String> {
 /// Genera y aplica el fondo. Devuelve la ruta del PNG.
 pub fn apply(cfg: &Config) -> Result<std::path::PathBuf, String> {
     let src = image::open(&cfg.image).map_err(|e| format!("No se pudo abrir la imagen: {e}"))?;
-    let out = render(cfg, &src);
-    drop(src);
+    let out = render(cfg, src);
     let path = crate::model::data_dir().join("wallpaper.png");
     save_png(&out, &path)?;
     drop(out);
